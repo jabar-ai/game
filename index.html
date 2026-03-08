@@ -1,0 +1,1138 @@
+import { useState } from "react";
+
+// ─── THRESHOLDS ──────────────────────────────────────────────────
+const TOTAL_TURNS   = 10;
+const T_DPR         = 28;   // → warning → krisis → jika gagal: PEMAKZULAN (game over)
+const T_MIL         = 25;   // → warning → krisis → jika gagal: KUDETA (game over)
+const T_SWS         = 30;   // → APBN drain proporsional
+const T_CIV         = 22;   // → chaos civil → escalate ke dpr/mil (yang lebih lemah)
+const T_RAK         = 20;   // → chaos rakyat → escalate ke dpr/mil (yang lebih lemah)
+const T_EK_COLLAPSE = 12;   // → NEGARA BANGKRUT (game over langsung)
+const T_EK_WARN     = 26;
+
+// ─── EVENTS ──────────────────────────────────────────────────────
+// primary: "dpr"|"mil"|"sws"|"civ"|"rak"
+// tag kepemimpinan: tegas|reformis|pragmatis|populis|kompromi|oligarkis|otoriter|lemah
+// TIDAK ADA label kategori — murni situasi dilematis
+const EVENTS = [
+
+  // ══ RAKYAT (rak) ══ harga, pangan, subsidi, SARA ══════════════
+  {id:"r01",icon:"🍚",primary:"rak",
+   title:"Harga Beras Melonjak 45%",
+   desc:"Gagal panen nasional + kartel importir. Antrian sembako mengular di mana-mana. 26 juta keluarga miskin terancam tidak bisa makan.",
+   choices:[
+    {l:"Impor besar & operasi pasar darurat",   tag:"populis",   fx:{ek:-6,  rak:+20,civ:+4, sws:+8, so:+10,dpr:+4 }},
+    {l:"Beri subsidi langsung tunai",           tag:"populis",   fx:{ek:-14, rak:+16,civ:+6, sws:-4, so:+8, dpr:+6 }},
+    {l:"Biarkan pasar koreksi sendiri",         tag:"oligarkis", fx:{ek:+8,  rak:-22,civ:-8, sws:+14,so:-16,dpr:-10}},
+    {l:"Investigasi kartel + impor terbatas",   tag:"reformis",  fx:{ek:-2,  rak:+8, civ:+10,sws:-10,so:+4, dpr:+4 }},
+   ]},
+
+  {id:"r02",icon:"⛽",primary:"rak",
+   title:"Gas LPG 3 Kg Langka",
+   desc:"Kelangkaan LPG 3 kg melanda 20 provinsi. Warga antre berjam-jam. Ibu-ibu memasak dengan kayu bakar. Distributor resmi diduga menimbun.",
+   choices:[
+    {l:"Sidak & tangkap distributor nakal",     tag:"tegas",     fx:{ek:0,   rak:+18,civ:+8, sws:-8, so:+10,dpr:+6 }},
+    {l:"Naikkan harga eceran tertinggi",        tag:"oligarkis", fx:{ek:+8,  rak:-18,civ:-4, sws:+14,so:-12,dpr:-8 }},
+    {l:"Distribusi langsung via Bulog",         tag:"populis",   fx:{ek:-8,  rak:+14,civ:+4, sws:-4, so:+6, dpr:+4 }},
+    {l:"Investigasi bertahap, himbau hemat",    tag:"lemah",     fx:{ek:0,   rak:-8, civ:-4, sws:0,  so:-6, dpr:-2 }},
+   ]},
+
+  {id:"r03",icon:"💡",primary:"rak",
+   title:"Subsidi Listrik Golongan Bawah Dicabut",
+   desc:"Badan fiskal rekomendasikan pencabutan subsidi 450VA & 900VA untuk tambal defisit. Tapi ini menyasar 90 juta pelanggan miskin. Swasta dan IMF setuju.",
+   choices:[
+    {l:"Pertahankan subsidi sepenuhnya",        tag:"populis",   fx:{ek:-14, rak:+18,civ:+8, sws:-12,so:+10,dpr:+6 }},
+    {l:"Cabut bertahap, ganti BLT spesifik",    tag:"pragmatis", fx:{ek:+6,  rak:-6, civ:+4, sws:+6, so:-2, dpr:+2 }},
+    {l:"Cabut semua, percayakan pasar",         tag:"oligarkis", fx:{ek:+16, rak:-24,civ:-8, sws:+18,so:-18,dpr:-12}},
+    {l:"Tunda keputusan 6 bulan lagi",          tag:"lemah",     fx:{ek:-6,  rak:+4, civ:0,  sws:-6, so:+2, dpr:-2 }},
+   ]},
+
+  {id:"r04",icon:"🏭",primary:"rak",
+   title:"PHK Massal: 200 Ribu Pekerja",
+   desc:"Tiga pabrik tekstil besar tutup karena persaingan impor. 200 ribu buruh kehilangan penghasilan. Demo besar di gerbang pabrik. Keluarga mereka kelaparan.",
+   choices:[
+    {l:"Larang PHK, subsidi gaji sementara",    tag:"populis",   fx:{ek:-12, rak:+16,civ:+6, sws:-16,so:+10,dpr:+4 }},
+    {l:"Pesangon dipercepat + pelatihan ulang", tag:"reformis",  fx:{ek:-6,  rak:+8, civ:+8, sws:-4, so:+4, dpr:+4 }},
+    {l:"Beri insentif besar agar pabrik buka",  tag:"oligarkis", fx:{ek:-4,  rak:+4, civ:-4, sws:+16,so:0,  dpr:+2 }},
+    {l:"Diam — hukum pasar berlaku",            tag:"otoriter",  fx:{ek:+4,  rak:-20,civ:-8, sws:+8, so:-14,dpr:-10}},
+   ]},
+
+  {id:"r05",icon:"🕌",primary:"rak",
+   title:"Insiden SARA: Pembakaran Rumah Ibadah",
+   desc:"Kelompok tak dikenal membakar dua rumah ibadah di 3 kota berbeda. Provokasi beruntun di media sosial. Komunitas kedua pihak memanas. Salah langkah, bisa jadi kerusuhan.",
+   choices:[
+    {l:"Tangkap pelaku & tokoh provokator",     tag:"tegas",     fx:{ek:0,   rak:+14,civ:+14,mil:+8, so:+12,dpr:+8 }},
+    {l:"Dialog tokoh agama nasional",           tag:"kompromi",  fx:{ek:0,   rak:+8, civ:+10,mil:+2, so:+8, dpr:+4 }},
+    {l:"Darurat sipil lokal + jam malam",       tag:"otoriter",  fx:{ek:-4,  rak:-8, civ:-12,mil:+16,so:-8, dpr:-4 }},
+    {l:"Pernyataan bersama presiden-ulama saja",tag:"lemah",     fx:{ek:0,   rak:+2, civ:+2, mil:-4, so:+2, dpr:+2 }},
+   ]},
+
+  {id:"r06",icon:"🌊",primary:"rak",
+   title:"Banjir Besar: 500 Ribu Pengungsi",
+   desc:"Banjir terburuk dalam 30 tahun. 500 ribu warga mengungsi. Infrastruktur lumpuh. Bantuan logistik terlambat. Video presiden bermain golf beredar viral.",
+   choices:[
+    {l:"Presiden ke lokasi, pimpin langsung",   tag:"tegas",     fx:{ek:-10, rak:+22,civ:+12,mil:+6, so:+18,dpr:+8 }},
+    {l:"Kerahkan TNI masif + anggar darurat",   tag:"pragmatis", fx:{ek:-12, rak:+16,civ:+8, mil:+14,so:+12,dpr:+6 }},
+    {l:"Delegasi ke gubernur & BNPB saja",      tag:"lemah",     fx:{ek:-2,  rak:-8, civ:-8, mil:+2, so:-8, dpr:-8 }},
+    {l:"Klaim sudah tertangani, tutupi data",   tag:"otoriter",  fx:{ek:0,   rak:-18,civ:-16,mil:+4, so:-16,dpr:-14}},
+   ]},
+
+  {id:"r07",icon:"🛒",primary:"rak",
+   title:"Kartel Minyak Goreng",
+   desc:"Minyak goreng kosong di warung-warung. Harga meroket 300%. Penyelidikan ungkap kartel besar dengan koneksi ke partai koalisi. Rakyat mulai bakar ban.",
+   choices:[
+    {l:"Bongkar kartel, sita & distribusikan", tag:"reformis",  fx:{ek:-4,  rak:+20,civ:+16,sws:-18,so:+14,dpr:+8 }},
+    {l:"Nego damai dengan kartel",             tag:"oligarkis", fx:{ek:+4,  rak:-10,civ:-10,sws:+10,so:-8, dpr:-6 }},
+    {l:"Impor langsung + subsidi harga",       tag:"populis",   fx:{ek:-10, rak:+14,civ:+8, sws:-8, so:+8, dpr:+6 }},
+    {l:"Tunggu hasil sidang pengadilan",        tag:"lemah",     fx:{ek:0,   rak:-12,civ:-6, sws:+4, so:-10,dpr:-4 }},
+   ]},
+
+  {id:"r08",icon:"🏥",primary:"rak",
+   title:"BPJS Bangkrut: Jutaan Pasien Terlantar",
+   desc:"BPJS defisit Rp 18T. Ratusan rumah sakit berhenti layani pasien BPJS. Ibu-ibu hamil, pasien kanker, dan cuci darah terancam tidak tertangani.",
+   choices:[
+    {l:"Talangan penuh APBN + reformasi BPJS",  tag:"populis",   fx:{ek:-14, rak:+18,civ:+10,sws:-4, so:+14,dpr:+6 }},
+    {l:"Privatisasi sebagian layanan BPJS",      tag:"oligarkis", fx:{ek:+8,  rak:-16,civ:-10,sws:+16,so:-12,dpr:-8 }},
+    {l:"Reformasi iuran + subsidi untuk miskin", tag:"reformis",  fx:{ek:-4,  rak:+10,civ:+8, sws:+4, so:+8, dpr:+4 }},
+    {l:"Moratorium pembayaran RS, negosiasi",    tag:"lemah",     fx:{ek:-4,  rak:-6, civ:-4, sws:-2, so:-4, dpr:-2 }},
+   ]},
+
+  {id:"r09",icon:"🏘️",primary:"rak",
+   title:"Penggusuran Permukiman Padat",
+   desc:"Proyek strategis nasional butuh lahan. 40 ribu keluarga di permukiman kumuh kota harus pindah dalam 30 hari. Ganti rugi Rp 500 ribu per kepala keluarga. Mereka tidak punya pilihan.",
+   choices:[
+    {l:"Hentikan, evaluasi ganti rugi layak",   tag:"populis",   fx:{ek:-6,  rak:+16,civ:+12,sws:-12,so:+12,dpr:+4 }},
+    {l:"Lanjutkan, naikkan kompensasi 10x",     tag:"pragmatis", fx:{ek:-4,  rak:+6, civ:+4, sws:+4, so:+4, dpr:+4 }},
+    {l:"Eksekusi paksa dengan aparat",          tag:"otoriter",  fx:{ek:+10, rak:-20,civ:-18,mil:+10,so:-16,dpr:-12}},
+    {l:"Tunda & bentuk tim mediasi",            tag:"lemah",     fx:{ek:-4,  rak:+4, civ:+4, sws:-6, so:+4, dpr:+2 }},
+   ]},
+
+  {id:"r10",icon:"🚌",primary:"rak",
+   title:"Tarif Transportasi Umum Naik 80%",
+   desc:"BBM naik, operator transportasi naikkan tarif 80%. Buruh yang naik angkot jarak jauh kehilangan 40% gaji hanya untuk ongkos. Protes besar di terminal dan stasiun.",
+   choices:[
+    {l:"Subsidi operasional transportasi",      tag:"populis",   fx:{ek:-12, rak:+16,civ:+6, sws:-4, so:+10,dpr:+4 }},
+    {l:"Biarkan, harga pasar yang atur",        tag:"oligarkis", fx:{ek:+6,  rak:-18,civ:-8, sws:+12,so:-14,dpr:-8 }},
+    {l:"Negosiasi batas tarif + subsidi parsial",tag:"kompromi", fx:{ek:-4,  rak:+6, civ:+2, sws:+2, so:+4, dpr:+2 }},
+    {l:"Evaluasi panjang dulu, tunda keputusan",tag:"lemah",     fx:{ek:0,   rak:-8, civ:-4, sws:0,  so:-6, dpr:-4 }},
+   ]},
+
+  // ══ CIVIL SOCIETY (civ) ══ HAM, kebebasan, pendidikan, korupsi
+  {id:"c01",icon:"📰",primary:"civ",
+   title:"Jurnalis Dibungkam, Kantor Redaksi Digeledah",
+   desc:"Tiga jurnalis investigasi ditangkap menggunakan pasal ITE setelah laporkan korupsi pejabat tinggi. Redaksi digeledah. Puluhan ribu jurnalis Indonesia menuntut kebebasan pers.",
+   choices:[
+    {l:"Bebaskan & batalkan penuntutan",        tag:"reformis",  fx:{ek:0,   civ:+22,rak:+8, dpr:-6, so:+14,mil:-4 }},
+    {l:"Bela proses hukum berjalan",            tag:"otoriter",  fx:{ek:0,   civ:-20,rak:-4, dpr:+8, so:-16,mil:+8 }},
+    {l:"Revisi UU ITE secara menyeluruh",       tag:"reformis",  fx:{ek:0,   civ:+16,rak:+6, dpr:+4, so:+10,sws:+4 }},
+    {l:"Diam, minta polisi urus sendiri",       tag:"lemah",     fx:{ek:0,   civ:-12,rak:-4, dpr:-4, so:-10,mil:+4 }},
+   ]},
+
+  {id:"c02",icon:"⚖️",primary:"civ",
+   title:"RUU Pelemahan KPK",
+   desc:"DPR dorong RUU yang hapus independensi KPK — pimpinan jadi bawahan presiden. Koalisi antikorupsi nasional dan ribuan mahasiswa duduki gedung DPR. Survei: 82% rakyat tolak.",
+   choices:[
+    {l:"Veto & tolak RUU",                     tag:"reformis",  fx:{ek:0,   civ:+22,rak:+12,dpr:-18,so:+16,sws:+4 }},
+    {l:"Setujui — pertahankan koalisi",         tag:"lemah",     fx:{ek:0,   civ:-22,rak:-8, dpr:+14,so:-18,sws:-4 }},
+    {l:"Minta revisi klausul krusial",          tag:"kompromi",  fx:{ek:0,   civ:+8, rak:+4, dpr:+4, so:+6, sws:+2 }},
+    {l:"Lempar ke referendum rakyat",           tag:"tegas",     fx:{ek:-4,  civ:+12,rak:+8, dpr:-8, so:+10,sws:0  }},
+   ]},
+
+  {id:"c03",icon:"🎓",primary:"civ",
+   title:"Akses Pendidikan di Papua & NTT",
+   desc:"Laporan NGO: 3 juta anak di wilayah 3T tidak punya akses sekolah layak. Guru ASN ogah ditempatkan di pelosok. Dana BOS disunat kepala daerah. Angka buta huruf meningkat.",
+   choices:[
+    {l:"Wajib tugas guru ASN di 3T + tunjangan 5x",tag:"tegas",  fx:{ek:-14, civ:+18,rak:+10,so:+14,dpr:+4, sws:-4 }},
+    {l:"Sekolah komunitas + guru kontrak lokal",  tag:"reformis",fx:{ek:-8,  civ:+14,rak:+8, so:+10,dpr:+2, sws:0  }},
+    {l:"Digitalisasi pendidikan jarak jauh",      tag:"pragmatis",fx:{ek:-6, civ:+8, rak:+4, so:+6, dpr:+2, sws:+4 }},
+    {l:"Serahkan ke pemerintah daerah saja",      tag:"lemah",   fx:{ek:0,   civ:-6, rak:-4, so:-6, dpr:-2, sws:0  }},
+   ]},
+
+  {id:"c04",icon:"🔍",primary:"civ",
+   title:"Korupsi Dana Desa Rp 4,5 Triliun",
+   desc:"Audit BPK temukan Rp 4,5T dana desa dikorupsi oleh jaringan kepala desa yang terhubung ke partai koalisi. BPK meminta presiden ambil tindakan. Partai koalisi mengancam.",
+   choices:[
+    {l:"Tangkap semua — termasuk kader koalisi",  tag:"tegas",   fx:{ek:0,   civ:+20,rak:+12,dpr:-12,so:+14,sws:0  }},
+    {l:"Proses tapi hindari kader koalisi",       tag:"lemah",   fx:{ek:0,   civ:-12,rak:-4, dpr:+8, so:-10,sws:0  }},
+    {l:"Kembalikan melalui mekanisme non-pidana", tag:"kompromi",fx:{ek:0,   civ:+4, rak:+6, dpr:+4, so:+4, sws:0  }},
+    {l:"Reformasi sistem dana desa menyeluruh",   tag:"reformis",fx:{ek:-4,  civ:+14,rak:+10,dpr:+2, so:+10,sws:0  }},
+   ]},
+
+  {id:"c05",icon:"🌐",primary:"civ",
+   title:"Sensor Internet & Blokir Media Kritis",
+   desc:"Kominfo memblokir 8 portal berita kritis pemerintah dan 3 platform media sosial atas nama 'hoaks'. Pressure dari koalisi. Komunitas digital dan jurnalis internasional marah.",
+   choices:[
+    {l:"Cabut blokir, hormati kebebasan digital", tag:"reformis",fx:{ek:+2,  civ:+20,rak:+6, dpr:-8, so:+12,sws:+8 }},
+    {l:"Pertahankan, tambah regulasi ketat",      tag:"otoriter",fx:{ek:-2,  civ:-20,rak:-4, dpr:+8, so:-14,sws:-8 }},
+    {l:"Buka sebagian, biarkan proses hukum",     tag:"kompromi",fx:{ek:0,   civ:+6, rak:+2, dpr:+2, so:+4, sws:0  }},
+    {l:"Evaluasi saja, tidak keputusan sekarang", tag:"lemah",   fx:{ek:0,   civ:-8, rak:-2, dpr:-2, so:-6, sws:0  }},
+   ]},
+
+  {id:"c06",icon:"⚡",primary:"civ",
+   title:"UU ITE Menjerat Tokoh Oposisi",
+   desc:"Pemimpin oposisi terbesar dijerat UU ITE karena twit mengkritik kebijakan presiden. Sidang pertama digelar. 70 LSM nasional dan 40 organisasi internasional kecam.",
+   choices:[
+    {l:"Grasi presiden + revisi UU ITE",          tag:"reformis",fx:{ek:0,   civ:+22,rak:+8, dpr:-12,so:+14,mil:-4 }},
+    {l:"Hormati independensi pengadilan",          tag:"lemah",  fx:{ek:0,   civ:-10,rak:-4, dpr:+6, so:-8, mil:+4 }},
+    {l:"Diam — tidak berpihak ke siapapun",       tag:"otoriter",fx:{ek:0,  civ:-16,rak:-6, dpr:+4, so:-12,mil:+6 }},
+    {l:"Desak jaksa cabut dakwaan",               tag:"tegas",   fx:{ek:0,   civ:+16,rak:+6, dpr:-6, so:+10,sws:0  }},
+   ]},
+
+  {id:"c07",icon:"🏛️",primary:"civ",
+   title:"Kasus HAM Masa Lalu Dibuka Ulang",
+   desc:"Komnas HAM sodorkan berkas kejahatan kemanusiaan 1965 dan 1998 ke Kejaksaan. Korban dan keluarga berunjuk rasa. Kelompok yang diduga terlibat — beberapa masih berkuasa — melawan keras.",
+   choices:[
+    {l:"Bentuk pengadilan HAM ad hoc",            tag:"tegas",   fx:{ek:0,   civ:+18,rak:+6, dpr:-6, so:+12,mil:-16}},
+    {l:"Rekonsiliasi tanpa pengadilan",           tag:"kompromi",fx:{ek:0,   civ:+6, rak:+2, dpr:+2, so:+4, mil:+2 }},
+    {l:"Arsipkan saja, tidak dibawa ke sidang",   tag:"otoriter",fx:{ek:0,   civ:-18,rak:-4, dpr:+4, so:-12,mil:+14}},
+    {l:"Minta maaf tapi tidak proses pidana",     tag:"lemah",   fx:{ek:0,   civ:-4, rak:+4, dpr:+2, so:+2, mil:+4 }},
+   ]},
+
+  {id:"c08",icon:"🏫",primary:"civ",
+   title:"Kampus Dikuasai Kepentingan Bisnis",
+   desc:"Audit mengungkap 60 universitas negeri menjalin MoU tertutup dengan konglomerat — termasuk hak kurikulum & penelitian. Dosen dan mahasiswa tuntut otonomi akademik dikembalikan.",
+   choices:[
+    {l:"Batalkan MoU, audit seluruh PTNBH",      tag:"reformis",fx:{ek:-4,  civ:+18,rak:+6, dpr:+4, so:+12,sws:-14}},
+    {l:"Biarkan selama ada manfaat ekonomi",      tag:"oligarkis",fx:{ek:+8, civ:-16,rak:-4, dpr:-4, so:-10,sws:+14}},
+    {l:"Wajibkan transparansi MoU ke publik",     tag:"pragmatis",fx:{ek:0,  civ:+10,rak:+4, dpr:+2, so:+6, sws:-4 }},
+    {l:"Serahkan ke Kemendikbud untuk dikaji",    tag:"lemah",   fx:{ek:0,   civ:-4, rak:-2, dpr:+2, so:-4, sws:+2 }},
+   ]},
+
+  // ══ DPR (dpr) ══ legislasi, koalisi, pemakzulan ══════════════
+  {id:"d01",icon:"🗳️",primary:"dpr",
+   title:"Interpelasi Menteri yang Korup",
+   desc:"120 anggota DPR tanda tangani interpelasi minta pertanggungjawaban Menteri yang tersangkut suap Rp 800M. Koalisi terbelah. Presiden diminta bersikap.",
+   choices:[
+    {l:"Pecat menteri & hadapi sidang terbuka",   tag:"tegas",   fx:{ek:0,   dpr:+16,civ:+12,rak:+8, so:+10,po:+8  }},
+    {l:"Lindungi menteri, lobi fraksi",           tag:"oligarkis",fx:{ek:0,  dpr:-14,civ:-10,rak:-4, so:-10,po:-8  }},
+    {l:"Reshuffle senyap, tidak akui korupsi",    tag:"lemah",   fx:{ek:0,   dpr:-6, civ:-8, rak:-2, so:-6, po:-4  }},
+    {l:"Bentuk Pansus DPR + serahkan ke KPK",    tag:"reformis",fx:{ek:0,   dpr:+10,civ:+10,rak:+6, so:+8, po:+6  }},
+   ]},
+
+  {id:"d02",icon:"💰",primary:"dpr",
+   title:"Fraksi Minta Dana Aspirasi Rp 25T",
+   desc:"Lima fraksi koalisi ultimatum: tanpa dana aspirasi Rp 25T, mereka cabut dukungan sebelum voting RAPBN. Tanpa RAPBN, negara shutdown. Dana ini hampir pasti dikorupsi.",
+   choices:[
+    {l:"Setujui — koalisi lebih penting",         tag:"lemah",   fx:{ek:-18, dpr:+18,civ:-14,rak:-10,so:-10,po:+6  }},
+    {l:"Tolak keras, buka ke publik",             tag:"tegas",   fx:{ek:+4,  dpr:-16,civ:+14,rak:+8, so:+10,po:-10 }},
+    {l:"Counter: jabatan strategis, bukan uang",  tag:"kompromi",fx:{ek:-4,  dpr:+8, civ:-4, rak:-2, so:-4, po:+4  }},
+    {l:"Negosiasi kurangi jadi Rp 8T saja",       tag:"lemah",   fx:{ek:-8,  dpr:+10,civ:-8, rak:-4, so:-6, po:+2  }},
+   ]},
+
+  {id:"d03",icon:"📜",primary:"dpr",
+   title:"Amandemen Perpanjang Masa Jabatan",
+   desc:"DPR ajukan amandemen konstitusi: presiden bisa 3 periode. Motifnya jelas politik. Tapi pendukung setia presiden mendukung. Mahkamah Konstitusi belum bersikap.",
+   choices:[
+    {l:"Tolak keras — pertahankan konstitusi",    tag:"reformis",fx:{ek:0,   dpr:-16,civ:+18,rak:+8, so:+12,po:-8  }},
+    {l:"Dukung amandemen",                        tag:"otoriter",fx:{ek:0,   dpr:+14,civ:-20,rak:-8, so:-14,po:+8  }},
+    {l:"Referendum rakyat tentukan",              tag:"tegas",   fx:{ek:-4,  dpr:-8, civ:+10,rak:+8, so:+6, po:-4  }},
+    {l:"Netral — biarkan DPR yang putuskan",      tag:"lemah",   fx:{ek:0,   dpr:+6, civ:-10,rak:-4, so:-8, po:-4  }},
+   ]},
+
+  {id:"d04",icon:"🏗️",primary:"dpr",
+   title:"RAPBN Ditolak, Negara Terancam Shutdown",
+   desc:"Fraksi mayoritas tolak RAPBN karena pos anggaran infrastruktur tidak menyertakan kontraktor dari daerah pemilihan mereka. Deadline dua minggu. Gaji ASN terancam tidak cair.",
+   choices:[
+    {l:"Revisi pos anggaran, akomodasi DPR",      tag:"lemah",   fx:{ek:-8,  dpr:+16,civ:-6, rak:-4, so:-4, po:+6  }},
+    {l:"Negosiasi teknis intensif 7 hari",        tag:"pragmatis",fx:{ek:-4, dpr:+10,civ:+4, rak:+2, so:+2, po:+4  }},
+    {l:"Dekret presiden jalankan anggaran sementara",tag:"tegas",fx:{ek:+4, dpr:-18,civ:-4, rak:+4, so:-4, po:-8  }},
+    {l:"Shutdown saja, salahkan DPR ke publik",   tag:"populis", fx:{ek:-16, dpr:-10,civ:+4, rak:-14,so:-12,po:-6  }},
+   ]},
+
+  {id:"d05",icon:"🧾",primary:"dpr",
+   title:"Koalisi Retak: 2 Parpol Ancam Keluar",
+   desc:"Dua parpol besar tiba-tiba kirim surat pengunduran dari koalisi setelah presiden menolak rekomendasi menteri mereka. Voting krusial 3 hari lagi. Posisi melemah drastis.",
+   choices:[
+    {l:"Reshuffle besar — akomodasi tuntutan",    tag:"lemah",   fx:{ek:-6,  dpr:+18,civ:-6, rak:-2, sws:-4,po:+8  }},
+    {l:"Cari parpol pengganti dari oposisi",      tag:"pragmatis",fx:{ek:-4, dpr:+8, civ:+4, rak:+2, sws:-2,po:-4  }},
+    {l:"Tegaskan posisi, risiko minority",        tag:"tegas",   fx:{ek:0,   dpr:-14,civ:+8, rak:+4, sws:+4,po:-8  }},
+    {l:"Bayar dengan proyek negara",              tag:"oligarkis",fx:{ek:-12,dpr:+14,civ:-8, rak:-4, sws:+8,po:+6  }},
+   ]},
+
+  {id:"d06",icon:"🗞️",primary:"dpr",
+   title:"Konglomerat Media Dukung Oposisi",
+   desc:"Tiga konglomerat media serentak berubah haluan, framing berita jadi sangat negatif terhadap pemerintah. Polling langsung turun. DPR yang pro-pemerintah mulai gelisah.",
+   choices:[
+    {l:"Regulasi kepemilikan silang media",       tag:"reformis",fx:{ek:0,   dpr:+8, civ:+10,rak:+4, sws:-16,so:+8 }},
+    {l:"Beri konsesi proyek ke konglomerat",      tag:"oligarkis",fx:{ek:-8, dpr:+10,civ:-8, rak:-4, sws:+16,so:-8 }},
+    {l:"Bangun narasi via media sosial resmi",    tag:"pragmatis",fx:{ek:-4, dpr:+4, civ:+2, rak:+2, sws:0,  so:+4 }},
+    {l:"Tuntut pidana pencemaran nama",           tag:"otoriter",fx:{ek:0,   dpr:+4, civ:-14,rak:-4, sws:-4, so:-12}},
+   ]},
+
+  {id:"d07",icon:"🎭",primary:"dpr",
+   title:"Menteri Terpopuler Melawan Presiden",
+   desc:"Menteri paling populer (basis massa besar, disukai rakyat) secara terbuka menentang kebijakan presiden di depan kamera. DPR minta dicopot. Rakyat minta dipertahankan.",
+   choices:[
+    {l:"Copot — soliditas kabinet lebih penting", tag:"pragmatis",fx:{ek:0,  dpr:+14,civ:-14,rak:-12,so:-12,po:+6  }},
+    {l:"Pertahankan — dukung perbedaan pendapat", tag:"reformis",fx:{ek:0,   dpr:-14,civ:+14,rak:+12,so:+12,po:-6  }},
+    {l:"Copot tapi beri jabatan setara",          tag:"kompromi",fx:{ek:0,   dpr:+6, civ:-6, rak:-4, so:-6, po:+2  }},
+    {l:"Biarkan konflik berjalan, tidak sikap",   tag:"lemah",   fx:{ek:0,   dpr:-6, civ:-8, rak:-4, so:-8, po:-6  }},
+   ]},
+
+  // ══ MILITER (mil) ══ TNI, keamanan, dwifungsi ══════════════
+  {id:"m01",icon:"🎖️",primary:"mil",
+   title:"Panglima Ultimatum Presiden",
+   desc:"Panglima TNI kirim surat resmi: jika 5 jenderal aktif tidak masuk kabinet, militer 'tidak bisa menjamin stabilitas'. Ini ultimatum. Kabinet saat ini murni sipil.",
+   choices:[
+    {l:"Tolak keras — tegaskan supremasi sipil",  tag:"reformis",fx:{ek:0,   mil:-20,civ:+14,dpr:+8, so:+8, po:+10 }},
+    {l:"Akomodasi 2 jabatan saja",                tag:"kompromi",fx:{ek:0,   mil:+8, civ:-4, dpr:-4, so:-2, po:-4  }},
+    {l:"Setujui semua 5 jabatan",                 tag:"otoriter",fx:{ek:0,   mil:+20,civ:-14,dpr:-8, so:-12,po:-8  }},
+    {l:"Counter: naikkan gaji TNI, bukan jabatan",tag:"pragmatis",fx:{ek:-10,mil:+12,civ:+4, dpr:+4, so:+4, po:+4  }},
+   ]},
+
+  {id:"m02",icon:"💣",primary:"mil",
+   title:"Anggaran TNI Dipangkas 25%",
+   desc:"Efisiensi APBN memangkas anggaran pertahanan. Panglima ancam mundur. Tapi anggaran itu setara dengan biaya pendidikan 5 juta anak selama setahun.",
+   choices:[
+    {l:"Kembalikan penuh + modernisasi alutsista",tag:"otoriter",fx:{ek:-14, mil:+22,civ:-6, rak:-8, so:-6, dpr:+2  }},
+    {l:"Kompromi — potong 12%, tidak 25%",        tag:"kompromi",fx:{ek:-8,  mil:+10,civ:0,  rak:-2, so:+2, dpr:+2  }},
+    {l:"Tetap pangkas, alihkan ke pendidikan",    tag:"reformis",fx:{ek:+6,  mil:-20,civ:+12,rak:+8, so:+10,dpr:+8  }},
+    {l:"Efisiensi internal dulu, potong nanti",   tag:"lemah",   fx:{ek:-2,  mil:+4, civ:0,  rak:0,  so:0,  dpr:0   }},
+   ]},
+
+  {id:"m03",icon:"🔫",primary:"mil",
+   title:"Jenderal Terlibat Bisnis Ilegal",
+   desc:"Investigasi ungkap jaringan 80 perusahaan dikendalikan perwira aktif — pertambangan, logistik, keamanan swasta. Total omzet Rp 60T/tahun. Reformasi menuntut pembubaran.",
+   choices:[
+    {l:"Bubarkan semua, kompensasi via APBN",     tag:"reformis",fx:{ek:-10, mil:-22,civ:+16,rak:+8, so:+14,dpr:+12 }},
+    {l:"Akui secara resmi, berikan izin legal",   tag:"otoriter",fx:{ek:+4,  mil:+16,civ:-16,rak:-4, so:-12,dpr:-10 }},
+    {l:"Audit + bubarkan bertahap 5 tahun",       tag:"kompromi",fx:{ek:-4,  mil:-6, civ:+8, rak:+4, so:+6, dpr:+4  }},
+    {l:"Investigasi internal TNI saja",           tag:"lemah",   fx:{ek:0,   mil:+6, civ:-6, rak:-2, so:-4, dpr:-4  }},
+   ]},
+
+  {id:"m04",icon:"🚨",primary:"mil",
+   title:"Insiden Perbatasan Berdarah",
+   desc:"Pasukan bersenjata asing masuk 12 km ke wilayah NKRI. 3 prajurit gugur. Militer minta otorisasi operasi militer skala besar. Tapi itu bisa picu konflik regional.",
+   choices:[
+    {l:"Otorisasi operasi militer penuh",         tag:"tegas",   fx:{ek:-8,  mil:+18,civ:-4, rak:-4, so:-8, dpr:+4  }},
+    {l:"Protes diplomatik + patroli intensif",    tag:"kompromi",fx:{ek:0,   mil:+4, civ:+4, rak:+4, so:+4, dpr:+4  }},
+    {l:"Minta mediasi internasional",             tag:"lemah",   fx:{ek:0,   mil:-12,civ:+6, rak:+4, so:+4, dpr:-4  }},
+    {l:"Eskalasi terukur + ancaman diplomatik",   tag:"pragmatis",fx:{ek:-4, mil:+10,civ:0,  rak:+2, so:0,  dpr:+2  }},
+   ]},
+
+  {id:"m05",icon:"👁️",primary:"mil",
+   title:"UU Operasi Intelijen Darurat",
+   desc:"Serangan siber ke infrastruktur negara. BIN & militer minta UU yang izinkan penyadapan massal warga tanpa putusan pengadilan. Bocoran: 60% target adalah aktivis, bukan teroris.",
+   choices:[
+    {l:"Setujui UU penyadapan massal",            tag:"otoriter",fx:{ek:0,   mil:+18,civ:-20,rak:-6, so:-14,dpr:+4  }},
+    {l:"Tolak — gunakan prosedur pengadilan",     tag:"reformis",fx:{ek:0,   mil:-14,civ:+18,rak:+4, so:+10,dpr:+8  }},
+    {l:"Setujui dengan klausul sunset 1 tahun",   tag:"kompromi",fx:{ek:0,   mil:+8, civ:+4, rak:+2, so:+2, dpr:+6  }},
+    {l:"Tidak sikap — lempar ke DPR",             tag:"lemah",   fx:{ek:0,   mil:+4, civ:-8, rak:-4, so:-6, dpr:-4  }},
+   ]},
+
+  {id:"m06",icon:"🏴",primary:"mil",
+   title:"Gerakan Separatis Bersenjata Menguat",
+   desc:"Kelompok bersenjata di dua provinsi ujung makin agresif. 14 serangan dalam sebulan. Militer minta wewenang penuh. Tapi daerah itu kaya sumber daya — ada kepentingan ekonomi di baliknya.",
+   choices:[
+    {l:"Operasi militer besar-besaran",           tag:"otoriter",fx:{ek:-6,  mil:+18,civ:-12,rak:-8, so:-12,dpr:+2  }},
+    {l:"Dialog + otonomi khusus diperkuat",       tag:"populis", fx:{ek:-4,  mil:-10,civ:+12,rak:+10,so:+12,dpr:+6  }},
+    {l:"Operasi terbatas + dialog ekonomi",       tag:"pragmatis",fx:{ek:-4, mil:+8, civ:+2, rak:+4, so:+2, dpr:+4  }},
+    {l:"Blokade ekonomi daerah",                  tag:"otoriter",fx:{ek:-8,  mil:+8, civ:-8, rak:-12,so:-10,dpr:-4  }},
+   ]},
+
+  // ══ SWASTA (sws) ══ ekonomi, investasi, bisnis ══════════════
+  {id:"s01",icon:"🌏",primary:"sws",
+   title:"Perjanjian Dagang: Pasar Nasional Diobral",
+   desc:"Negara besar tawarkan akses pasar ekspor kita yang besar — dengan syarat: buka penuh pasar dalam negeri. UMKM akan mati. Tapi konglomerat dan investor asing sangat berharap.",
+   choices:[
+    {l:"Tanda tangani sepenuhnya",                tag:"oligarkis",fx:{ek:+16, sws:+18,civ:-8, rak:-16,so:-12,dpr:-4  }},
+    {l:"Tolak — lindungi industri lokal",         tag:"populis", fx:{ek:-10, sws:-14,civ:+8, rak:+12,so:+10,dpr:+4  }},
+    {l:"Negosiasi: buka bertahap 10 tahun",       tag:"tegas",   fx:{ek:+6,  sws:+6, civ:+4, rak:+4, so:+4, dpr:+4  }},
+    {l:"Minta ratifikasi DPR, tunda keputusan",   tag:"lemah",   fx:{ek:-4,  sws:-4, civ:+2, rak:0,  so:0,  dpr:+6  }},
+   ]},
+
+  {id:"s02",icon:"🏦",primary:"sws",
+   title:"Konglomerat Ke-2 Nasional Bangkrut",
+   desc:"Konglomerat terbesar ke-2 (150 ribu karyawan, 12% GDP) minta bailout Rp 120T. Tanpa itu: pengangguran massal. Tapi pemiliknya sudah kaya raya dari korupsi selama 20 tahun.",
+   choices:[
+    {l:"Bailout penuh tanpa syarat",              tag:"oligarkis",fx:{ek:+8,  sws:+16,civ:-14,rak:-8, so:-10,dpr:-8  }},
+    {l:"Bailout bersyarat: ganti manajemen + audit",tag:"tegas", fx:{ek:+4,  sws:+6, civ:+8, rak:+4, so:+6, dpr:+4  }},
+    {l:"Tolak — biarkan bangkrut, lindungi buruh",tag:"reformis",fx:{ek:-10, sws:-16,civ:+10,rak:-8, so:+6, dpr:+4  }},
+    {l:"Nasionalisasi sementara",                 tag:"populis", fx:{ek:-4,  sws:-10,civ:+8, rak:+8, so:+8, dpr:-4  }},
+   ]},
+
+  {id:"s03",icon:"🌿",primary:"sws",
+   title:"Tambang di Kawasan Hutan Warisan Dunia",
+   desc:"Konglomerat tambang (penyumbang dana kampanye terbesar) kantongi izin legal masuk hutan lindung yang dilindungi UNESCO. UN sudah memperingatkan. Ribuan warga lokal bergantung pada hutan itu.",
+   choices:[
+    {l:"Cabut izin, bayar denda ke UNESCO",       tag:"reformis",fx:{ek:-8,  sws:-16,civ:+16,rak:+10,so:+14,dpr:+4  }},
+    {l:"Biarkan berjalan",                        tag:"oligarkis",fx:{ek:+14, sws:+16,civ:-16,rak:-8, so:-14,dpr:-4  }},
+    {l:"Moratorium 2 tahun sambil negosiasi",     tag:"lemah",   fx:{ek:-4,  sws:-4, civ:+6, rak:+4, so:+4, dpr:+2  }},
+    {l:"Reklamasi wajib + kompensasi komunitas",  tag:"kompromi",fx:{ek:+4,  sws:+4, civ:+2, rak:+4, so:+2, dpr:+2  }},
+   ]},
+
+  {id:"s04",icon:"📊",primary:"sws",
+   title:"Resesi Teknikal: Rating Turun",
+   desc:"Dua kuartal negatif. Pengangguran 9%. Moody's turunkan rating ke BBB-. Investasi asing kabur. Pemerintah harus pilih: stimulus besar (utang naik) atau efisiensi (PHK ASN).",
+   choices:[
+    {l:"Stimulus fiskal besar Rp 400T",           tag:"populis", fx:{ek:+18, sws:+8, civ:+8, rak:+12,so:+12,dpr:+6  }},
+    {l:"Efisiensi ketat: PHK dan potong tunjangan",tag:"oligarkis",fx:{ek:+6,sws:+10,civ:-12,rak:-14,so:-14,dpr:-8  }},
+    {l:"Minta bantuan IMF",                       tag:"lemah",   fx:{ek:+8,  sws:+6, civ:-8, rak:-4, so:-10,dpr:-6  }},
+    {l:"Longgarkan moneter + stimulus terarah",   tag:"pragmatis",fx:{ek:+10, sws:+6, civ:+4, rak:+6, so:+6, dpr:+4  }},
+   ]},
+
+  {id:"s05",icon:"💳",primary:"sws",
+   title:"Utang Luar Negeri Jatuh Tempo $15 Miliar",
+   desc:"$15 miliar jatuh tempo bulan depan. Cadangan devisa kritis. Opsi: restrukturisasi (memalukan tapi aman), cetak uang (inflasi), atau pangkas drastis anggaran sosial.",
+   choices:[
+    {l:"Restrukturisasi + pajak kekayaan oligarki",tag:"reformis",fx:{ek:+4, sws:-10,civ:+8, rak:+6, so:+6, dpr:+4  }},
+    {l:"Pangkas anggaran sosial 35%",             tag:"oligarkis",fx:{ek:+8,  sws:+12,civ:-14,rak:-20,so:-16,dpr:-10 }},
+    {l:"Cetak uang + stabilisasi fiskal",         tag:"lemah",   fx:{ek:-12, sws:-8, civ:-4, rak:-8, so:-8, dpr:-4  }},
+    {l:"Negosiasi perpanjangan jatuh tempo",      tag:"pragmatis",fx:{ek:-2, sws:+4, civ:+2, rak:+2, so:+2, dpr:+2  }},
+   ]},
+
+  {id:"s06",icon:"🏢",primary:"sws",
+   title:"Monopoli Platform Digital Asing",
+   desc:"Tiga platform digital asing kuasai 82% pasar e-commerce dan konten Indonesia. Pajak tidak dibayar penuh. Tapi 8 juta UMKM bergantung pada platform itu untuk berjualan.",
+   choices:[
+    {l:"Pajak digital 30% + atur data wajib lokal",tag:"tegas",  fx:{ek:+4,  sws:-12,civ:+10,rak:+8, so:+8, dpr:+6  }},
+    {l:"Biarkan — UMKM butuh platform ini",       tag:"populis", fx:{ek:+8,  sws:+12,civ:-6, rak:+4, so:-4, dpr:-4  }},
+    {l:"Bangun platform nasional saingi mereka",  tag:"pragmatis",fx:{ek:-10, sws:-4, civ:+6, rak:+4, so:+6, dpr:+4  }},
+    {l:"Blokir dan ganti dengan platform lokal",  tag:"otoriter",fx:{ek:-8,  sws:-18,civ:-8, rak:-6, so:-8, dpr:-4  }},
+   ]},
+];
+
+// ─── CRISIS DEFINITIONS ──────────────────────────────────────────
+// Pilihan krisis TIDAK menampilkan angka ke pemain.
+// Pemain harus memutuskan dari deskripsi & konteks situasi.
+// fx dirancang agar pilihan lemah benar-benar tidak cukup memulihkan
+// jika aktor sudah jatuh jauh — pilihan bisa berakhir game over.
+// DPR threshold=28: perlu +X agar melewati 28. Jika DPR=15, butuh +14 minimum.
+// MIL threshold=25: jika MIL=12, butuh +14 minimum.
+// endGame:true → langsung berakhir tanpa cek apapun.
+const CRISES = {
+  mil:{
+    icon:"⚔️", actor:"Militer",
+    title:"Kudeta Militer",
+    desc:"Panglima keluarkan ultimatum 24 jam. Kendaraan lapis baja bergerak ke ibu kota. Pejabat sipil mulai meninggalkan gedung kementerian. Presiden hanya punya beberapa jam untuk bertindak.",
+    color:"#dc2626", bg:"#fef2f2", border:"#fecaca",
+    warning:"Loyalitas militer di titik kritis. Kudeta bukan lagi ancaman — ini sudah dimulai. Satu keputusan salah dan pemerintahan berakhir.",
+    endReason:"coup", endLabel:"☠ Dikudeta militer",
+    choices:[
+      {
+        l:"Serahkan konsesi penuh: jabatan strategis, naikkan anggaran TNI besar-besaran, dan akui peran militer dalam pemerintahan",
+        tag:"otoriter",
+        note:"Militer hampir pasti berbalik. Tapi ini menyerahkan supremasi sipil sepenuhnya dan mengorbankan aktor lain.",
+        fx:{mil:+26,dpr:-14,civ:-12,rak:-6,ek:-16,po:-12}
+      },
+      {
+        l:"Dialog darurat langsung dengan Panglima: tawarkan reformasi gaji, tunjangan, dan otonomi operasional",
+        tag:"kompromi",
+        note:"Pendekatan negosiasi. Berhasil jika militer masih mau mendengar. Tidak ada jaminan.",
+        fx:{mil:+16,po:-6,dpr:-4,ek:-8}
+      },
+      {
+        l:"Kerahkan jaringan sipil: minta dukungan DPR, kepala daerah, dan tokoh masyarakat untuk isolasi pemberontak",
+        tag:"populis",
+        note:"Langkah tidak langsung. Mengulur waktu. Militer di lapangan kemungkinan tidak terpengaruh cukup.",
+        fx:{civ:+6,rak:+4,dpr:+4,mil:-4,so:-8}
+      },
+      {
+        l:"Nyatakan Panglima pengkhianat negara — serukan rakyat dan aparat setia untuk melawan",
+        tag:"tegas",
+        note:"Konfrontasi telanjang tanpa kekuatan riil. Dalam kondisi ini, ini bukan keberanian — ini bunuh diri politik.",
+        endGame:true, endReason:"coup",
+        fx:{}
+      },
+    ]
+  },
+  dpr:{
+    icon:"🏛️", actor:"DPR",
+    title:"Sidang Pemakzulan",
+    desc:"Koalisi mayoritas DPR resmi deklarasi mosi tidak percaya. Sidang pleno dijadwalkan 36 jam lagi. Semua fraksi meminta pernyataan sikap presiden sebelum fajar.",
+    color:"#7c3aed", bg:"#f5f3ff", border:"#ddd6fe",
+    warning:"Dukungan DPR hampir habis. Ini bukan ancaman lagi — sidang pemakzulan sudah berjalan. Jika gagal membalikkan suara, jabatan presiden berakhir.",
+    endReason:"impeach", endLabel:"🏛 Dimakzulkan DPR",
+    choices:[
+      {
+        l:"Reshuffle besar malam ini: penuhi tuntutan fraksi dengan jabatan menteri dan konsesi proyek strategis",
+        tag:"oligarkis",
+        note:"Transaksional tapi efektif. Koalisi yang lapar jabatan akan sulit menolak. Ada harga yang harus dibayar setelahnya.",
+        fx:{dpr:+24,ek:-14,sws:-8,civ:-10,rak:-4,po:+8}
+      },
+      {
+        l:"Hadiri sidang pleno langsung: presentasi data, buka fakta, dan desak fraksi bersikap di depan publik",
+        tag:"tegas",
+        note:"Dramatis tapi berisiko. Jika argumen tidak cukup kuat, ini hanya mempercepat pemungutan suara.",
+        fx:{dpr:+16,po:+10,civ:+8,rak:+4,ek:-4}
+      },
+      {
+        l:"Hubungi satu per satu tokoh senior partai — tawarkan kompromi kebijakan, bukan jabatan",
+        tag:"kompromi",
+        note:"Lobi lunak. Butuh waktu yang tidak ada. Suara belum tentu cukup bergeser.",
+        fx:{dpr:+9,po:-4,ek:-4}
+      },
+      {
+        l:"Keluarkan dekret darurat: bekukan DPR sementara atas dasar 'ancaman konstitusional'",
+        tag:"otoriter",
+        note:"Inkonstitusional. Akan memicu reaksi militer, rakyat, dan internasional sekaligus. Tidak ada jalan kembali.",
+        endGame:true, endReason:"impeach",
+        fx:{}
+      },
+    ]
+  },
+  civ:{
+    icon:"📢", actor:"Civil Society",
+    title:"Chaos: Kelas Menengah Bergerak",
+    desc:"Ratusan ribu profesional, akademisi, dan organisasi sipil turun ke jalan di 40 kota. Ini bukan demonstrasi biasa — ini penolakan sistemik terhadap legitimasi pemerintahan.",
+    color:"#ea580c", bg:"#fff7ed", border:"#fed7aa",
+    warning:"Civil society di ambang chaos. Jika tidak ditangani segera, tekanan ini akan mendorong DPR atau militer untuk mengambil alih.",
+    endReason:null,
+    choices:[
+      {
+        l:"Umumkan paket reformasi konkret: bebaskan tahanan politik, revisi UU ITE, dan buka ruang kebebasan pers hari ini",
+        tag:"reformis",
+        note:"Langsung menjawab akar tuntutan. Civil society punya tuntutan spesifik — ini menjawabnya.",
+        fx:{civ:+26,dpr:+8,rak:+6,po:-14,ek:-6,sws:-4}
+      },
+      {
+        l:"Undang 50 tokoh kritis untuk dialog nasional terbuka — presiden hadir langsung dan berkomitmen terbuka",
+        tag:"kompromi",
+        note:"Sinyal keseriusan. Tapi civil society sudah skeptis. Komitmen tanpa tindakan nyata tidak akan cukup.",
+        fx:{civ:+15,dpr:+4,rak:+4,po:-8,ek:-4}
+      },
+      {
+        l:"Keluarkan pernyataan simpati resmi + janji pembentukan tim kajian dalam 3 bulan",
+        tag:"lemah",
+        note:"Civil society sudah tidak percaya janji panjang. Ini kemungkinan hanya mempertegas ketidaktegasan presiden.",
+        fx:{civ:+5,po:-6}
+      },
+      {
+        l:"Nyatakan demonstrasi sebagai ancaman keamanan nasional — kerahkan aparat dan tangkap koordinator gerakan",
+        tag:"otoriter",
+        note:"Bahan bakar di atas api. Akan menarik DPR dan militer masuk ke dalam pusaran krisis yang jauh lebih besar.",
+        endGame:false,
+        fx:{civ:-22,dpr:-18,rak:-12,mil:+8,so:-20,ek:-6}
+      },
+    ]
+  },
+  rak:{
+    icon:"🔥", actor:"Rakyat",
+    title:"Chaos: Rakyat Turun ke Jalan",
+    desc:"Jutaan warga miskin memblokir jalan tol, terminal, dan kantor gubernur di 30 kota. Tuntutannya sederhana dan keras: harga turun, perut kenyang, dan martabat dihormati.",
+    color:"#b45309", bg:"#fef9ee", border:"#fde68a",
+    warning:"Rakyat di titik didih. Kekacauan ini bisa membuka celah bagi DPR atau militer untuk menggulingkan pemerintah dengan dalih 'stabilitas'.",
+    endReason:null,
+    choices:[
+      {
+        l:"Paket darurat sekarang: bekukan harga pangan 3 bulan, percepat BLT, dan kembalikan subsidi yang dicabut",
+        tag:"populis",
+        note:"Langsung menyentuh masalah nyata yang dirasakan setiap hari. Mahal, tapi itulah yang dibutuhkan.",
+        fx:{rak:+28,ek:-18,sws:-8,civ:+6,so:+10}
+      },
+      {
+        l:"Presiden turun ke lapangan sendiri: kunjungi pasar, dengarkan langsung, umumkan kebijakan di tempat",
+        tag:"tegas",
+        note:"Sinyal kuat yang tidak bisa dipalsukan. Tapi harus diikuti kebijakan konkret dalam 24 jam, bukan janji.",
+        fx:{rak:+18,civ:+8,po:-8,ek:-8,so:+6}
+      },
+      {
+        l:"Minta gubernur dan bupati yang tangani situasi di daerahnya masing-masing",
+        tag:"lemah",
+        note:"Rakyat melihat ini sebagai presiden yang lari dari tanggung jawab. Situasi di lapangan tidak akan banyak berubah.",
+        fx:{rak:+6,po:-8}
+      },
+      {
+        l:"Tetapkan darurat sipil — larang kerumunan lebih dari 10 orang, kerahkan TNI di titik keramaian",
+        tag:"otoriter",
+        note:"Api makin besar. Rakyat yang sudah lapar dan marah tidak takut bedil. Ini akan menarik DPR dan militer masuk.",
+        endGame:false,
+        fx:{rak:-20,civ:-16,dpr:-14,mil:+10,so:-22,ek:-6}
+      },
+    ]
+  },
+};
+
+// ─── LEADERSHIP PROFILES ─────────────────────────────────────────
+const PROFILES = {
+  tegas:{
+    label:"Pemimpin Tegas",        icon:"🎯", color:"#1d4ed8",
+    desc:"Mengambil keputusan berani tanpa ragu meski menuai resistensi. Efektif dalam krisis, tapi bisa menciptakan musuh permanen di berbagai pihak.",
+  },
+  reformis:{
+    label:"Reformis Struktural",   icon:"🔧", color:"#047857",
+    desc:"Konsisten mendorong perubahan sistemik meski ada tekanan. Paling sulit dijalankan, paling berdampak jika berhasil.",
+  },
+  pragmatis:{
+    label:"Pragmatikus",           icon:"⚖️", color:"#6d28d9",
+    desc:"Memilih solusi berdasarkan efektivitas, bukan ideologi. Adaptif dan fleksibel, tapi sering dianggap oportunistik.",
+  },
+  populis:{
+    label:"Pemimpin Populis",      icon:"📣", color:"#ea580c",
+    desc:"Selalu memilih yang disukai rakyat. Dukungan publik tinggi, tapi ekonomi rentan dan bisa tersandera ekspektasi yang tidak realistis.",
+  },
+  kompromi:{
+    label:"Pemburu Konsensus",     icon:"🤝", color:"#0891b2",
+    desc:"Selalu mencari jalan tengah. Menghindari polarisasi tapi sering dianggap tidak berkarakter. Efektif saat stabil, lemah saat krisis.",
+  },
+  oligarkis:{
+    label:"Pelayan Oligarki",      icon:"💼", color:"#b45309",
+    desc:"Kebijakan konsisten menguntungkan kelompok bisnis besar. Ada pertumbuhan ekonomi, tapi kesenjangan melebar dan legitimasi menipis.",
+  },
+  otoriter:{
+    label:"Pemimpin Otoriter",     icon:"👊", color:"#dc2626",
+    desc:"Menggunakan kekuatan dan instrumen negara untuk mempertahankan kendali. Stabilitas jangka pendek terjaga, tapi legitimasi demokratis terkikis.",
+  },
+  lemah:{
+    label:"Pemimpin Ragu-ragu",    icon:"🌊", color:"#94a3b8",
+    desc:"Terlalu banyak menunda, menghindari konfrontasi, dan menyerahkan keputusan ke pihak lain. Mudah diombang-ambingkan tekanan dari berbagai arah.",
+  },
+};
+
+const TAG_LABEL = {tegas:"Tegas",reformis:"Reformis",pragmatis:"Pragmatis",
+  populis:"Populis",kompromi:"Konsensus",oligarkis:"Pro-Oligarki",otoriter:"Otoriter",lemah:"Ragu-ragu"};
+const TAG_COLOR = {tegas:"#1d4ed8",reformis:"#047857",pragmatis:"#6d28d9",
+  populis:"#ea580c",kompromi:"#0891b2",oligarkis:"#b45309",otoriter:"#dc2626",lemah:"#94a3b8"};
+
+function calcProfile(log){
+  const count = {};
+  log.forEach(l=>{ if(l.tag) count[l.tag]=(count[l.tag]||0)+1; });
+  if(!Object.keys(count).length) return {...PROFILES.pragmatis, tagCounts:{}};
+  const top = Object.entries(count).sort((a,b)=>b[1]-a[1])[0][0];
+  return {...PROFILES[top], tagCounts:count};
+}
+
+// ─── UTILS ───────────────────────────────────────────────────────
+const cl  = (v,a=0,b=100) => Math.max(a,Math.min(b,v));
+const rnd = (a,b)          => Math.floor(Math.random()*(b-a+1))+a;
+
+const KMAP = {ek:"Ekonomi",so:"Sosial",po:"Politik",
+  dpr:"DPR",mil:"Militer",sws:"Swasta",civ:"Civil Society",rak:"Rakyat"};
+
+function pickWeighted(used, actors){
+  const weakest = Object.entries(actors).sort((a,b)=>a[1]-b[1])[0][0];
+  const available = EVENTS.filter(e=>!used.includes(e.id));
+  if(!available.length){
+    const all = EVENTS[rnd(0,EVENTS.length-1)];
+    return all;
+  }
+  const pool = [];
+  available.forEach(e=>{ const w=e.primary===weakest?4:1; for(let i=0;i<w;i++) pool.push(e); });
+  return pool[rnd(0,pool.length-1)];
+}
+
+function calcStab(s){
+  const f=(s.dpr*0.55)/100*30;
+  const i=(s.mil*0.30+s.sws*0.15+s.civ*0.30+s.rak*0.25)/100*60;
+  const a=(s.ek+s.so+s.po)/300*10;
+  return Math.round(cl(f+i+a,0,100));
+}
+function sc(v){return v>=65?"#16a34a":v>=45?"#ca8a04":v>=30?"#ea580c":"#dc2626";}
+function sl(v){return v>=65?"STABIL":v>=45?"RAWAN":v>=30?"KRITIS":"KOLAPS";}
+function calcDrain(sws){ return Math.max(0,Math.ceil((T_SWS-sws)/4)); }
+
+// Priority untuk trigger — civ & rak tidak langsung berakhir; mereka eskalasi
+function checkTrigger(s){
+  if(s.ek<=T_EK_COLLAPSE) return "bangkrut";
+  if(s.mil<=T_MIL)        return "mil";
+  if(s.dpr<=T_DPR)        return "dpr";
+  if(s.civ<=T_CIV)        return "civ";
+  if(s.rak<=T_RAK)        return "rak";
+  return null;
+}
+
+function initGs(){
+  const s={ek:55,so:55,po:55,dpr:62,mil:56,sws:58,civ:52,rak:50};
+  const ev=pickWeighted([],{dpr:s.dpr,mil:s.mil,sws:s.sws,civ:s.civ,rak:s.rak});
+  return{...s,turn:1,phase:"event",used:[ev.id],event:ev,
+    lastFx:null,lastLabel:"",lastTag:"",log:[],apbnDrain:0,
+    activeTrigger:null,nextEvent:null,cascadeFrom:null,endReason:null};
+}
+function applyFx(gs,fx){
+  const s={...gs};
+  Object.keys(fx).forEach(k=>{ if(s[k]!==undefined) s[k]=cl(s[k]+fx[k]); });
+  return s;
+}
+
+// ─── COMPONENTS ──────────────────────────────────────────────────
+function Bar({v,color,bg="#e2e8f0",warn}){
+  return(
+    <div style={{height:5,background:bg,borderRadius:3,overflow:"hidden"}}>
+      <div style={{height:"100%",width:`${v}%`,borderRadius:3,
+        background:warn?`repeating-linear-gradient(45deg,${color},${color} 4px,${color}66 4px,${color}66 8px)`:color,
+        transition:"width .35s"}}/>
+    </div>
+  );
+}
+
+function ActorCard({icon,label,val,color,threshold,warnOffset=10,drain}){
+  const warn=val<=threshold+warnOffset&&val>threshold, danger=val<=threshold;
+  const pct=Math.round(val);
+  const numColor=danger?color:warn?color:"#1e293b";
+  return(
+    <div style={{
+      background:"#fff",
+      border:`1.5px solid ${danger?color+"bb":warn?color+"55":"#e0e7ff"}`,
+      borderRadius:12,
+      padding:"12px 8px 10px",
+      boxShadow:danger?`0 0 0 3px ${color}18,0 2px 12px #00000012`:"0 1px 6px #4f46e50a",
+      transition:"all .3s",
+      display:"flex",flexDirection:"column",alignItems:"center",gap:4,
+      position:"relative",overflow:"hidden"
+    }}>
+      <div style={{position:"absolute",top:0,left:0,right:0,height:3,
+        background:danger?color:warn?color+"99":"#e0e7ff",borderRadius:"12px 12px 0 0",
+        transition:"background .3s"}}/>
+      <div style={{fontSize:18,lineHeight:1}}>{icon}</div>
+      <div style={{fontSize:9.5,fontWeight:700,color:"#64748b",letterSpacing:.3,textAlign:"center",lineHeight:1.2}}>
+        {label}{drain>0&&<span style={{color:"#dc2626",fontFamily:"monospace",fontSize:9}}> −{drain}</span>}
+      </div>
+      <div style={{fontSize:28,fontWeight:800,fontFamily:"monospace",color:numColor,lineHeight:1,
+        animation:danger?"bl 1.4s infinite":"none"}}>{pct}</div>
+      <div style={{width:"100%",height:4,background:"#eef2ff",borderRadius:2,overflow:"hidden"}}>
+        <div style={{height:"100%",borderRadius:2,transition:"width .4s",
+          width:`${pct}%`,
+          background:danger
+            ?`repeating-linear-gradient(45deg,${color},${color} 3px,${color}55 3px,${color}55 6px)`
+            :warn?color:color+"88"}}/>
+      </div>
+      {danger&&<div style={{fontSize:8,fontWeight:800,color,letterSpacing:.5,animation:"bl 1s infinite"}}>⚠ KRITIS</div>}
+      {warn&&!danger&&<div style={{fontSize:8,fontWeight:700,color,letterSpacing:.5}}>WASPADA</div>}
+      {!warn&&!danger&&<div style={{fontSize:8,color:"#c7d2fe",letterSpacing:.5}}>NORMAL</div>}
+    </div>
+  );
+}
+
+function TagBadge({tag}){
+  if(!tag) return null;
+  const c=TAG_COLOR[tag]||"#64748b";
+  return <span style={{fontSize:10,padding:"2px 7px",borderRadius:4,fontWeight:700,background:c+"1a",color:c,flexShrink:0}}>{TAG_LABEL[tag]||tag}</span>;
+}
+
+// ─── APP ─────────────────────────────────────────────────────────
+export default function App(){
+  const[gs,setGs]=useState(initGs);
+  const stab=calcStab(gs);
+  const year=Math.ceil(gs.turn/2), sem=gs.turn%2===1?"I":"II";
+  const ev=gs.event;
+  const stColor=sc(stab);
+  const drain=calcDrain(gs.sws);
+  const weakestKey=Object.entries({dpr:gs.dpr,mil:gs.mil,sws:gs.sws,civ:gs.civ,rak:gs.rak})
+    .sort((a,b)=>a[1]-b[1])[0][0];
+  const weakestLabel={dpr:"DPR",mil:"Militer",sws:"Swasta",civ:"Civil Society",rak:"Rakyat"}[weakestKey];
+
+  function afterFx(next){
+    // apply drain
+    const d=calcDrain(next.sws);
+    if(d>0){next.ek=cl(next.ek-d); next.apbnDrain=d;} else next.apbnDrain=0;
+    return next;
+  }
+
+  function resolveAfterChoice(next){
+    const trig=checkTrigger(next);
+    if(trig==="bangkrut") return setGs({...next,phase:"gameover",endReason:"bangkrut"});
+    if(trig) return setGs({...next,phase:"crisis",activeTrigger:trig});
+    if(gs.turn>=TOTAL_TURNS) return setGs({...next,phase:"gameover",endReason:"term"});
+    setGs({...next,phase:"result",activeTrigger:null,crisisResolved:null});
+  }
+
+  function choose(i){
+    const ch=ev.choices[i];
+    let next=applyFx({...gs},ch.fx);
+    next=afterFx(next);
+    next.lastFx=ch.fx; next.lastLabel=ch.l; next.lastTag=ch.tag;
+    next.log=[...gs.log,{turn:gs.turn,event:ev.title,choice:ch.l,tag:ch.tag}];
+    resolveAfterChoice(next);
+  }
+
+
+  function handleCrisis(ch){
+    if(ch.endGame){
+      const reason=ch.endReason||CRISES[gs.activeTrigger].endReason||"coup";
+      return setGs(p=>({...p,
+        log:[...p.log,{turn:p.turn,event:CRISES[p.activeTrigger].title,choice:ch.l,tag:ch.tag}],
+        phase:"gameover",endReason:reason}));
+    }
+    let next=applyFx({...gs},ch.fx||{});
+    next=afterFx(next);
+    next.log=[...gs.log,{turn:gs.turn,event:CRISES[gs.activeTrigger].title,choice:ch.l,tag:ch.tag}];
+    const trig=checkTrigger(next);
+    // Apapun yang masih breach setelah pilihan → game over langsung
+    if(trig){
+      const reason=
+        trig==="bangkrut"?"bangkrut":
+        trig==="mil"?"coup":
+        trig==="dpr"?"impeach":
+        trig==="civ"||trig==="rak"
+          ? (next.dpr<=next.mil?"impeach":"coup")
+          : "coup";
+      return setGs({...next,phase:"gameover",endReason:reason});
+    }
+    // Krisis berhasil diatasi
+    if(gs.turn>=TOTAL_TURNS) return setGs({...next,phase:"gameover",endReason:"term"});
+    const nev=pickWeighted(next.used,{dpr:next.dpr,mil:next.mil,sws:next.sws,civ:next.civ,rak:next.rak});
+    setGs({...next,phase:"result",activeTrigger:null,crisisResolved:gs.activeTrigger,
+      used:[...next.used,nev.id],nextEvent:nev});
+  }
+
+  function nextTurn(){
+    const nt=gs.turn+1;
+    if(nt>TOTAL_TURNS){setGs(p=>({...p,phase:"gameover",endReason:"term"}));return;}
+    const nev=gs.nextEvent||pickWeighted(gs.used,{dpr:gs.dpr,mil:gs.mil,sws:gs.sws,civ:gs.civ,rak:gs.rak});
+    setGs(p=>({...p,turn:nt,phase:"event",event:nev,
+      used:p.nextEvent?p.used:[...p.used,nev.id],
+      lastFx:null,lastLabel:"",lastTag:"",activeTrigger:null,cascadeFrom:null,nextEvent:null}));
+  }
+
+  function restart(){ setGs(initGs()); }
+
+  // ── GAME OVER ──────────────────────────────────────────────────
+  if(gs.phase==="gameover"){
+    const avg=Math.round((gs.ek+gs.so+gs.po)/3);
+    const g=avg>=70?"A":avg>=55?"B":avg>=40?"C":"D";
+    const gc={A:"#16a34a",B:"#ca8a04",C:"#ea580c",D:"#dc2626"}[g];
+    const endMap={coup:"☠ Dikudeta militer",impeach:"🏛 Dimakzulkan DPR",
+      bangkrut:"💸 Negara Bangkrut",term:"✓ Masa jabatan selesai"};
+    const profile=calcProfile(gs.log);
+    const tagOrder=["tegas","reformis","pragmatis","populis","kompromi","oligarkis","otoriter","lemah"];
+    const totalDecisions=gs.log.length||1;
+
+    return(
+      <div style={{background:"#f1f5f9",minHeight:"100vh",display:"flex",justifyContent:"center",
+        padding:"24px 16px",fontFamily:"'Syne',sans-serif"}}>
+        <style>{`@import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&display=swap');
+          *{box-sizing:border-box}::-webkit-scrollbar{width:4px}::-webkit-scrollbar-thumb{background:#cbd5e1}`}</style>
+        <div style={{width:"100%",maxWidth:500}}>
+
+          {/* SCORE CARD */}
+          <div style={{background:"#fff",borderRadius:16,padding:24,boxShadow:"0 4px 20px #00000010",textAlign:"center",marginBottom:12}}>
+            <div style={{fontSize:11,color:"#94a3b8",fontFamily:"monospace",letterSpacing:4,marginBottom:8}}>HASIL AKHIR</div>
+            <div style={{fontSize:64,fontWeight:800,color:gc,fontFamily:"monospace",lineHeight:1}}>{g}</div>
+            <div style={{fontSize:14,color:gc,marginBottom:4,fontFamily:"monospace",fontWeight:700}}>{avg}/100</div>
+            <div style={{fontSize:13,color:"#64748b",marginBottom:16}}>{endMap[gs.endReason]||gs.endReason}</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}>
+              {[["Ekonomi",gs.ek,"#b45309"],["Sosial",gs.so,"#047857"],["Politik",gs.po,"#6d28d9"]].map(([l,v,c])=>(
+                <div key={l} style={{background:"#f8fafc",borderRadius:8,padding:10}}>
+                  <div style={{fontSize:11,color:"#94a3b8",marginBottom:3}}>{l}</div>
+                  <div style={{fontSize:22,fontWeight:800,color:c,fontFamily:"monospace"}}>{Math.round(v)}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* ACTOR FINAL */}
+          <div style={{background:"#fff",borderRadius:12,padding:16,boxShadow:"0 2px 10px #00000008",marginBottom:12}}>
+            <div style={{fontSize:10,color:"#94a3b8",letterSpacing:3,fontFamily:"monospace",marginBottom:10}}>KONDISI AKHIR AKTOR</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6}}>
+              {[["DPR",gs.dpr,"#6d28d9"],["Militer",gs.mil,"#dc2626"],
+                ["Swasta",gs.sws,"#b45309"],["Civil Society",gs.civ,"#ea580c"],
+                ["Rakyat",gs.rak,"#047857"]].map(([l,v,c])=>(
+                <div key={l} style={{display:"flex",justifyContent:"space-between",alignItems:"center",
+                  background:"#f8fafc",borderRadius:6,padding:"6px 10px"}}>
+                  <span style={{fontSize:11,color:"#64748b"}}>{l}</span>
+                  <span style={{fontSize:15,fontWeight:800,fontFamily:"monospace",
+                    color:v<=28?"#dc2626":v<=40?"#ea580c":"#1e293b"}}>{Math.round(v)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* LEADERSHIP PROFILE */}
+          <div style={{background:"#fff",borderRadius:16,padding:20,boxShadow:"0 4px 20px #00000010",
+            marginBottom:12,border:`2px solid ${profile.color}2a`}}>
+            <div style={{fontSize:10,color:"#94a3b8",fontFamily:"monospace",letterSpacing:4,marginBottom:12}}>PROFIL KEPEMIMPINAN</div>
+            <div style={{display:"flex",gap:14,alignItems:"center",marginBottom:14}}>
+              <div style={{fontSize:36,width:52,height:52,background:profile.color+"1a",borderRadius:12,
+                display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{profile.icon}</div>
+              <div>
+                <div style={{fontSize:17,fontWeight:800,color:profile.color}}>{profile.label}</div>
+                <div style={{fontSize:12,color:"#64748b",lineHeight:1.6,marginTop:2}}>{profile.desc}</div>
+              </div>
+            </div>
+            <div style={{fontSize:10,color:"#94a3b8",letterSpacing:2,fontFamily:"monospace",marginBottom:8}}>DISTRIBUSI GAYA KEBIJAKAN</div>
+            <div style={{display:"flex",flexDirection:"column",gap:5}}>
+              {tagOrder.filter(t=>(profile.tagCounts||{})[t]>0)
+                .sort((a,b)=>((profile.tagCounts||{})[b]||0)-((profile.tagCounts||{})[a]||0))
+                .map(t=>{
+                  const cnt=(profile.tagCounts||{})[t]||0;
+                  const pct=Math.round(cnt/totalDecisions*100);
+                  return(
+                    <div key={t}>
+                      <div style={{display:"flex",justifyContent:"space-between",marginBottom:2}}>
+                        <span style={{fontSize:11,fontWeight:600,color:TAG_COLOR[t]}}>{TAG_LABEL[t]}</span>
+                        <span style={{fontSize:11,fontFamily:"monospace",color:TAG_COLOR[t]}}>{cnt}× · {pct}%</span>
+                      </div>
+                      <div style={{height:4,background:"#f1f5f9",borderRadius:2}}>
+                        <div style={{height:"100%",width:`${pct}%`,background:TAG_COLOR[t],borderRadius:2,transition:"width .5s"}}/>
+                      </div>
+                    </div>
+                  );
+              })}
+            </div>
+          </div>
+
+          {/* LOG */}
+          <div style={{background:"#fff",borderRadius:12,padding:16,boxShadow:"0 2px 10px #00000008",marginBottom:16}}>
+            <div style={{fontSize:10,color:"#94a3b8",letterSpacing:3,fontFamily:"monospace",marginBottom:10}}>LOG KEPUTUSAN</div>
+            <div style={{maxHeight:160,overflowY:"auto"}}>
+              {gs.log.map((l,i)=>(
+                <div key={i} style={{display:"flex",gap:8,alignItems:"flex-start",padding:"4px 0",borderBottom:"1px solid #f8fafc"}}>
+                  <span style={{fontSize:9,color:"#cbd5e1",fontFamily:"monospace",flexShrink:0,paddingTop:2}}>T{l.turn}</span>
+                  <div style={{flex:1,minWidth:0}}>
+                    <div style={{fontSize:10,color:"#94a3b8",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{l.event}</div>
+                    <div style={{fontSize:11,color:"#475569",fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{l.choice}</div>
+                  </div>
+                  {l.tag&&<TagBadge tag={l.tag}/>}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <button onClick={restart} style={{width:"100%",background:"#1e40af",border:"none",borderRadius:12,
+            color:"#fff",fontSize:14,fontFamily:"'Syne',sans-serif",fontWeight:700,padding:14,cursor:"pointer",letterSpacing:2}}>
+            ↺ MAIN LAGI
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ── MAIN UI ────────────────────────────────────────────────────
+  return(
+    <div style={{
+      background:"linear-gradient(160deg,#eef2ff 0%,#f0f9ff 40%,#fdf4ff 100%)",
+      minHeight:"100vh",fontFamily:"'Syne',sans-serif",padding:"14px",
+      display:"flex",justifyContent:"center",
+      backgroundAttachment:"fixed",
+    }}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&display=swap');
+        *{box-sizing:border-box}
+        @keyframes fd{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+        .fd{animation:fd .22s ease}
+        @keyframes bl{0%,100%{opacity:1}50%{opacity:.25}}
+        @keyframes shake{0%,100%{transform:translateX(0)}20%,60%{transform:translateX(-5px)}40%,80%{transform:translateX(5px)}}
+        button{transition:filter .12s;font-family:'Syne',sans-serif}
+        button:hover{filter:brightness(.94)}
+        ::-webkit-scrollbar{width:4px}::-webkit-scrollbar-thumb{background:#c7d2fe}
+        .card{background:#fff;border-radius:14px;border:1px solid #e0e7ff;box-shadow:0 2px 12px #4f46e508}
+      `}</style>
+      <div style={{width:"100%",maxWidth:580}}>
+
+        {/* HEADER */}
+        <div style={{background:"linear-gradient(135deg,#1e3a8a,#3730a3)",borderRadius:14,
+          padding:"14px 16px",marginBottom:10,boxShadow:"0 4px 20px #1e3a8a22",
+          display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <div>
+            <div style={{fontSize:9,color:"#a5b4fc",letterSpacing:5,fontFamily:"monospace",marginBottom:3}}>REPUBLIK · INDO·POLSIM</div>
+            <div style={{fontSize:17,fontWeight:800,color:"#fff",letterSpacing:.3}}>Tahun {year} · Semester {sem}</div>
+            <div style={{fontSize:11,color:"#c7d2fe",marginTop:2}}>
+              Giliran {gs.turn}/{TOTAL_TURNS} · Tekanan terbesar: <strong style={{color:"#fbbf24"}}>{weakestLabel}</strong>
+            </div>
+          </div>
+          <div style={{background:"rgba(255,255,255,.12)",border:"1.5px solid rgba(255,255,255,.25)",
+            borderRadius:12,padding:"8px 16px",textAlign:"center",backdropFilter:"blur(4px)"}}>
+            <div style={{fontSize:9,color:stColor==="var(--stc)"?stColor:
+              stab>=65?"#86efac":stab>=45?"#fde68a":stab>=30?"#fdba74":"#fca5a5",
+              fontFamily:"monospace",letterSpacing:2,fontWeight:700,marginBottom:2}}>
+              {sl(stab)}
+            </div>
+            <div style={{fontSize:36,fontWeight:800,fontFamily:"monospace",lineHeight:1,
+              color:stab>=65?"#86efac":stab>=45?"#fde68a":stab>=30?"#fdba74":"#fca5a5",
+              animation:stab<30?"bl 1.5s infinite":"none"}}>{stab}</div>
+            <div style={{fontSize:8,color:"#a5b4fc",letterSpacing:1,marginTop:1}}>STABILITAS</div>
+          </div>
+        </div>
+
+        {/* STABILITY BAR */}
+        <div style={{height:6,background:"#e0e7ff",borderRadius:4,marginBottom:10,position:"relative"}}>
+          <div style={{position:"absolute",top:0,left:"30%",width:2,height:"100%",background:"#fca5a5",borderRadius:1,zIndex:1}}/>
+          <div style={{height:"100%",width:`${stab}%`,borderRadius:4,
+            background:`linear-gradient(90deg,#ef4444,${stab>=65?"#6366f1":stab>=45?"#f59e0b":"#ef4444"})`,transition:"width .4s"}}/>
+        </div>
+
+        {/* APBN DRAIN */}
+        {drain>0&&(()=>{
+          const sev=drain>=6?"#dc2626":drain>=3?"#ea580c":"#b45309";
+          return(
+            <div style={{background:"#fef9ee",border:`1.5px solid ${sev}33`,borderRadius:8,
+              padding:"8px 12px",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <div style={{display:"flex",gap:8,alignItems:"center"}}>
+                <span style={{fontSize:16}}>💸</span>
+                <div>
+                  <div style={{fontSize:11,color:sev,fontWeight:800}}>APBN Drain Aktif</div>
+                  <div style={{fontSize:9,color:"#94a3b8"}}>Swasta {Math.round(gs.sws)} {'<'} batas {T_SWS} — investasi kabur</div>
+                </div>
+              </div>
+              <div style={{background:sev+"18",borderRadius:6,padding:"3px 9px",textAlign:"center"}}>
+                <div style={{fontSize:16,fontWeight:800,fontFamily:"monospace",color:sev}}>−{drain}</div>
+                <div style={{fontSize:8,color:sev}}>Ek/giliran</div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* ACTORS — 5 pihak, grid simetris */}
+        <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:7,marginBottom:9}}>
+          <ActorCard icon="🏛" label="DPR"          val={gs.dpr} color="#6d28d9" threshold={T_DPR}/>
+          <ActorCard icon="⚔️" label="Militer"      val={gs.mil} color="#dc2626" threshold={T_MIL}/>
+          <ActorCard icon="💼" label="Swasta"       val={gs.sws} color="#b45309" threshold={T_SWS} drain={drain}/>
+          <ActorCard icon="📢" label="Civil Society" val={gs.civ} color="#ea580c" threshold={T_CIV} warnOffset={12}/>
+          <ActorCard icon="👥" label="Rakyat"       val={gs.rak} color="#047857" threshold={T_RAK} warnOffset={12}/>
+        </div>
+
+        {/* CRISIS */}
+        {gs.phase==="crisis"&&gs.activeTrigger&&(()=>{
+          const cr=CRISES[gs.activeTrigger];
+          return(
+            <div className="fd" style={{background:"#fff",border:`1px solid #e0e7ff`,
+              borderTop:`4px solid ${cr.color}`,borderRadius:14,padding:18,marginBottom:10,
+              boxShadow:"0 2px 16px #4f46e510"}}>
+              <div style={{display:"flex",gap:12,alignItems:"center",marginBottom:10}}>
+                <span style={{fontSize:30,flexShrink:0}}>{cr.icon}</span>
+                <div>
+                  <div style={{fontSize:10,color:cr.color,fontFamily:"monospace",
+                    letterSpacing:3,fontWeight:700,marginBottom:2}}>SITUASI KRISIS</div>
+                  <div style={{fontSize:17,fontWeight:800,color:"#1e293b",lineHeight:1.3}}>{cr.title}</div>
+                </div>
+              </div>
+              <div style={{fontSize:13,color:"#475569",marginBottom:14,padding:"11px 13px",
+                background:"#f8faff",borderRadius:10,border:"1px solid #e0e7ff",lineHeight:1.7}}>
+                {cr.desc}
+              </div>
+              <div style={{fontSize:9,color:"#a5b4fc",letterSpacing:4,fontFamily:"monospace",
+                marginBottom:8,fontWeight:700}}>PILIH TINDAKAN</div>
+              <div style={{display:"grid",gap:8}}>
+                {cr.choices.map((ch,i)=>(
+                  <button key={i} onClick={()=>handleCrisis(ch)}
+                    style={{background:"#fafbff",border:"1.5px solid #e0e7ff",borderRadius:10,
+                      padding:"13px 15px",cursor:"pointer",textAlign:"left",width:"100%",
+                      boxShadow:"0 1px 4px #4f46e508"}}>
+                    <div style={{fontSize:13,fontWeight:700,color:"#1e293b",lineHeight:1.45,
+                      marginBottom:ch.note?5:0}}>{ch.l}</div>
+                    {ch.note&&(
+                      <div style={{fontSize:11,color:"#64748b",lineHeight:1.5,fontStyle:"italic"}}>{ch.note}</div>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* EVENT */}
+        {gs.phase==="event"&&ev&&(
+          <div className="fd" style={{background:"#fff",border:"1px solid #e0e7ff",
+            borderTop:"4px solid #3730a3",borderRadius:14,padding:18,marginBottom:10,
+            boxShadow:"0 2px 16px #4f46e510"}}>
+            <div style={{display:"flex",gap:12,alignItems:"center",marginBottom:10}}>
+              <span style={{fontSize:30,flexShrink:0}}>{ev.icon}</span>
+              <div style={{fontSize:17,fontWeight:800,color:"#1e293b",lineHeight:1.3}}>{ev.title}</div>
+            </div>
+            <div style={{fontSize:13,color:"#475569",marginBottom:14,lineHeight:1.7,
+              background:"#f8faff",borderRadius:10,padding:"11px 13px",
+              border:"1px solid #e0e7ff"}}>{ev.desc}</div>
+            <div style={{fontSize:9,color:"#a5b4fc",letterSpacing:4,fontFamily:"monospace",marginBottom:8,fontWeight:700}}>PILIH KEBIJAKAN</div>
+            <div style={{display:"grid",gap:8}}>
+              {ev.choices.map((ch,i)=>(
+                <button key={i} onClick={()=>choose(i)}
+                  style={{background:"#fafbff",border:"1.5px solid #e0e7ff",borderRadius:10,
+                    padding:"13px 15px",cursor:"pointer",textAlign:"left",width:"100%",
+                    boxShadow:"0 1px 4px #4f46e508"}}>
+                  <span style={{fontSize:13,fontWeight:700,color:"#1e293b",lineHeight:1.4}}>{ch.l}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* RESULT */}
+        {gs.phase==="result"&&(
+          <div className="fd" style={{background:"#fff",border:"1px solid #e2e8f0",borderRadius:12,padding:15,marginBottom:10}}>
+            {/* Crisis resolved banner */}
+            {gs.crisisResolved&&(()=>{
+              const cr=CRISES[gs.crisisResolved];
+              return(
+                <div style={{background:"#f0fdf4",border:"1.5px solid #86efac",borderRadius:8,
+                  padding:"8px 12px",marginBottom:10,display:"flex",gap:8,alignItems:"center"}}>
+                  <span style={{fontSize:18}}>✅</span>
+                  <div>
+                    <div style={{fontSize:12,color:"#15803d",fontWeight:800}}>Krisis {cr.actor} Berhasil Diatasi</div>
+                    <div style={{fontSize:10,color:"#16a34a"}}>Pemerintahan berlanjut. Pemulihan berjalan.</div>
+                  </div>
+                </div>
+              );
+            })()}
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10,gap:8}}>
+              <div style={{fontSize:13,color:"#64748b",fontWeight:600,flex:1,lineHeight:1.4}}>
+                ✓ <span style={{color:"#1e293b",fontWeight:800}}>{gs.lastLabel}</span>
+              </div>
+              <TagBadge tag={gs.lastTag}/>
+            </div>
+            <div style={{display:"flex",flexWrap:"wrap",gap:5,marginBottom:13}}>
+              {gs.lastFx&&Object.entries(gs.lastFx).map(([k,v])=>(
+                <span key={k} style={{fontSize:11,padding:"3px 8px",borderRadius:5,fontWeight:700,fontFamily:"monospace",
+                  background:v>0?"#f0fdf4":"#fef2f2",color:v>0?"#16a34a":"#dc2626",
+                  border:`1px solid ${v>0?"#bbf7d0":"#fecaca"}`}}>
+                  {KMAP[k]} {v>0?"+":""}{v}
+                </span>
+              ))}
+            </div>
+            <button onClick={nextTurn} style={{width:"100%",padding:13,background:"#1e40af",border:"none",
+              borderRadius:10,color:"#fff",fontSize:14,fontWeight:800,cursor:"pointer",letterSpacing:2}}>
+              → GILIRAN BERIKUTNYA
+            </button>
+          </div>
+        )}
+
+        {/* DOMAINS + MECHANIC LEGEND — di bawah kartu utama */}
+        <div style={{background:"rgba(255,255,255,.65)",border:"1px solid #e0e7ff",
+          borderRadius:12,padding:"12px",marginBottom:10,backdropFilter:"blur(4px)"}}>
+
+          {/* Domain scores */}
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:7,marginBottom:10}}>
+            {[["Ekonomi","ek","#b45309","#fde68a"],
+              ["Sosial","so","#047857","#a7f3d0"],
+              ["Politik","po","#6d28d9","#ddd6fe"]].map(([l,k,c,pill])=>{
+              const isEk=k==="ek";
+              const ekWarn=isEk&&gs[k]<=T_EK_WARN&&gs[k]>T_EK_COLLAPSE+8;
+              const ekDanger=isEk&&gs[k]<=T_EK_COLLAPSE+8;
+              return(
+                <div key={k} style={{background:"#fff",borderTop:`3px solid ${ekDanger?"#dc2626":c}`,
+                  border:`1px solid ${ekDanger?"#dc262633":c+"22"}`,borderRadius:10,padding:"10px 12px",
+                  boxShadow:ekDanger?"0 0 0 2px #dc262612":"0 1px 4px #4f46e508",transition:"all .3s"}}>
+                  <div style={{fontSize:10,color:"#64748b",marginBottom:2,fontWeight:700,letterSpacing:.3}}>{l}</div>
+                  <div style={{display:"flex",alignItems:"baseline",gap:4,marginBottom:5}}>
+                    <div style={{fontSize:24,fontWeight:800,color:ekDanger?"#dc2626":c,fontFamily:"monospace",
+                      lineHeight:1,animation:ekDanger?"bl 1.5s infinite":"none"}}>{Math.round(gs[k])}</div>
+                    {isEk&&drain>0&&<div style={{fontSize:9,color:"#dc2626",fontWeight:700,fontFamily:"monospace"}}>−{drain}/gln</div>}
+                  </div>
+                  <Bar v={gs[k]} color={ekDanger?"#dc2626":c} bg={pill} warn={ekDanger}/>
+                  {isEk&&ekWarn&&<div style={{marginTop:3,fontSize:8,color:"#ea580c",fontWeight:700}}>⚠ Mendekati bangkrut</div>}
+                  {isEk&&ekDanger&&<div style={{marginTop:3,fontSize:8,color:"#dc2626",fontWeight:700,animation:"bl 1s infinite"}}>🔴 ZONA KRITIS</div>}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Legend */}
+          <div style={{borderTop:"1px solid #e0e7ff",paddingTop:9}}>
+            <div style={{fontSize:8,color:"#94a3b8",letterSpacing:3,fontFamily:"monospace",
+              fontWeight:700,marginBottom:6}}>AMBANG BATAS KONSEKUENSI</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:4}}>
+              {[
+                {l:`DPR ≤${T_DPR} → Pemakzulan`,        c:"#6d28d9"},
+                {l:`Militer ≤${T_MIL} → Kudeta`,          c:"#dc2626"},
+                {l:`Swasta ≤${T_SWS} → APBN Drain`,       c:"#b45309"},
+                {l:`Civil Society ≤${T_CIV} → Chaos`,     c:"#ea580c"},
+                {l:`Rakyat ≤${T_RAK} → Chaos`,            c:"#047857"},
+                {l:`Ekonomi ≤${T_EK_COLLAPSE} → Bangkrut`,c:"#dc2626"},
+              ].map(t=>(
+                <div key={t.l} style={{display:"flex",gap:6,alignItems:"center"}}>
+                  <div style={{width:5,height:5,borderRadius:"50%",background:t.c,flexShrink:0}}/>
+                  <span style={{fontSize:9,color:"#475569",fontWeight:600,lineHeight:1.3}}>{t.l}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div style={{marginBottom:16,display:"flex",justifyContent:"space-between",
+          fontSize:9,color:"#a5b4fc",fontFamily:"monospace"}}>
+          <span>{EVENTS.length} skenario · {TOTAL_TURNS} giliran</span>
+          <span>v4.0</span>
+        </div>
+      </div>
+    </div>
+  );
+}
